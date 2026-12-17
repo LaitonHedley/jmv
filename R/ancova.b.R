@@ -30,6 +30,7 @@ ancovaClass <- R6::R6Class(
 
             private$.initContrastTables()
             private$.initPostHoc()
+            private$.initPostHocMatched()
             private$.initEmm()
             private$.initEmmTable()
 
@@ -58,6 +59,7 @@ ancovaClass <- R6::R6Class(
             private$.populateLevenes(dataB64)
             private$.populateNormality()
             private$.populatePostHoc(dataB64)
+            private$.populatePostHocMatched(dataB64)
             private$.prepareEmmPlots(data)
             private$.populateEmmTables()
             private$.populateOutputs()
@@ -200,12 +202,12 @@ ancovaClass <- R6::R6Class(
             tables <- self$results$postHoc
 
             postHocRows <- list()
-            postHocTableTitle <- .('Post Hoc Comparisons - {term}')
 
             for (ph in phTerms) {
 
                 table <- tables$get(key=ph)
 
+                postHocTableTitle <- .('Post Hoc Comparisons - {term}')
                 table$setTitle(jmvcore::format(postHocTableTitle, term=stringifyTerm(ph)))
 
                 for (i in seq_along(ph))
@@ -272,6 +274,55 @@ ancovaClass <- R6::R6Class(
                 table$setNote('note', .('Comparisons are based on estimated marginal means'))
             }
             private$.postHocRows <- postHocRows
+        },
+        .initPostHocMatched=function() {
+
+            terms <- self$options$postHoc
+            compareFactor <- self$options$postHocCompare
+
+            if (length(terms) == 0 || ! isTRUE(self$options$postHocMatched) ||
+                    length(compareFactor) == 0)
+                return()
+
+            tables <- self$results$postHocMatched
+
+            for (ph in terms) {
+                for (compared in compareFactor) {
+
+                    if (compared %in% ph && length(ph) > 1) {
+
+                        within <- setdiff(ph, compared)
+                        key <- paste(composeTerm(ph), composeTerm(compared), sep=':')
+                        tables$addItem(key=key)
+                        table <- tables$get(key=key)
+
+                        title <- .('Post Hoc Comparisons - {term} (Matched: {matched}; Compared: {compared})')
+                        table$setTitle(jmvcore::format(title,
+                            term=stringifyTerm(ph),
+                            matched=stringifyTerm(within),
+                            compared=stringifyTerm(compared)))
+
+                    for (factor in within)
+                        table$addColumn(name=factor, title=factor, type='text', combineBelow=TRUE)
+
+                    table$addColumn(name='compare1', title=compared, type='text', superTitle=.('Comparison'), combineBelow=TRUE)
+                    table$addColumn(name='sep', title='', type='text', content='-', superTitle=.('Comparison'), format='narrow')
+                    table$addColumn(name='compare2', title=compared, type='text', superTitle=.('Comparison'))
+                    table$addColumn(name='md', title=.('Mean Difference'), type='number')
+                    table$addColumn(name='se', title=.('SE'), type='number')
+                    table$addColumn(name='df', title=.('df'), type='number')
+                    table$addColumn(name='t', title=.('t'), type='number')
+                    table$addColumn(name='pnone', title=.('p'), type='number', format='zto,pvalue', visible="(postHocCorr:none)")
+                    table$addColumn(name='ptukey', title=.('p<sub>tukey</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:tukey)")
+                    table$addColumn(name='pscheffe', title=.('p<sub>scheffe</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:scheffe)")
+                    table$addColumn(name='pbonferroni', title=.('p<sub>bonferroni</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:bonf)")
+                    table$addColumn(name='pholm', title=.('p<sub>holm</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:holm)")
+                        table$setNote('note', jmvcore::format(
+                            .('This table contains filtered rows from Post Hoc Comparisons - {term}. Estimates and p-values are identical to the corresponding rows in the all-pairs table.'),
+                            term=stringifyTerm(ph)))
+                    }
+                }
+            }
         },
         .initEmm = function() {
 
@@ -433,6 +484,15 @@ ancovaClass <- R6::R6Class(
             tables <- self$results$postHoc
 
             postHocRows <- list()
+            sameLabels <- function(values, expected) {
+                values <- as.character(values)
+                expected <- as.character(expected)
+                length(values) == length(expected) && all(vapply(seq_along(values), function(index) {
+                    identical(values[index], expected[index]) ||
+                        identical(values[index], toB64(expected[index])) ||
+                        identical(toB64(values[index]), expected[index])
+                }, logical(1)))
+            }
 
             for (ph in terms) {
 
@@ -448,11 +508,12 @@ ancovaClass <- R6::R6Class(
                     # table$setStatus('running')
 
                     referenceGrid <- emmeans::emmeans(self$model, formula)
-                    none <- summary(pairs(referenceGrid, adjust='none'))
-                    tukey <- summary(pairs(referenceGrid, adjust='tukey'))
-                    scheffe <- summary(pairs(referenceGrid, adjust='scheffe'))
-                    bonferroni <- summary(pairs(referenceGrid, adjust='bonferroni'))
-                    holm <- summary(pairs(referenceGrid, adjust='holm'))
+                    pairwise <- pairs(referenceGrid)
+                    none <- summary(pairwise, adjust='none')
+                    tukey <- summary(pairwise, adjust='tukey')
+                    scheffe <- summary(pairwise, adjust='scheffe')
+                    bonferroni <- summary(pairwise, adjust='bonferroni')
+                    holm <- summary(pairwise, adjust='holm')
                     # eff_size() fails on grids with non-estimable (empty) cells,
                     # so use the estimable cells and match the contrasts by label
                     estimable <- which( ! is.na(summary(referenceGrid)$emmean))
@@ -471,13 +532,15 @@ ancovaClass <- R6::R6Class(
                 tableRows <- private$.postHocRows[[term]]
 
                 for (i in seq_along(tableRows)) {
-                    location <- lapply(resultRows, function(x) {
+                    location <- lapply(seq_along(resultRows), function(resultIndex) {
+                        x <- resultRows[[resultIndex]]
 
-                        c1 <- identical(x[[1]], toB64(as.character(tableRows[[i]][[1]])))
-                        c2 <- identical(x[[1]], toB64(as.character(tableRows[[i]][[2]])))
-                        c3 <- identical(x[[2]], toB64(as.character(tableRows[[i]][[1]])))
-                        c4 <- identical(x[[2]], toB64(as.character(tableRows[[i]][[2]])))
-
+                        level1 <- as.character(tableRows[[i]][[1]])
+                        level2 <- as.character(tableRows[[i]][[2]])
+                        c1 <- sameLabels(x[[1]], level1)
+                        c2 <- sameLabels(x[[1]], level2)
+                        c3 <- sameLabels(x[[2]], level1)
+                        c4 <- sameLabels(x[[2]], level2)
                         if (c1 && c4)
                             return(list(TRUE,FALSE))
                         else if (c2 && c3)
@@ -529,6 +592,113 @@ ancovaClass <- R6::R6Class(
                 table$setStatus('complete')
                 private$.checkpoint()
             }
+        },
+        .populatePostHocMatched=function(data) {
+
+            terms <- self$options$postHoc
+            compareFactor <- self$options$postHocCompare
+
+            if (length(terms) == 0 || ! isTRUE(self$options$postHocMatched) ||
+                    length(compareFactor) == 0)
+                return()
+
+            tables <- self$results$postHocMatched
+
+            for (ph in terms) {
+                for (compared in compareFactor) {
+
+                    if (compared %in% ph && length(ph) > 1) {
+
+                        within <- setdiff(ph, compared)
+                        key <- paste(composeTerm(ph), composeTerm(compared), sep=':')
+                        table <- tables$get(key=key)
+                        term <- jmvcore::composeTerm(ph)
+                    formula <- as.formula(paste('~', term))
+
+                    suppressWarnings({
+                        emmeans::emm_options(sep=',', parens='a^')
+                        referenceGrid <- emmeans::emmeans(self$model, formula)
+
+                        fullPairwise <- pairs(referenceGrid)
+                        fullNone <- summary(fullPairwise, adjust='none')
+                        fullTukey <- summary(fullPairwise, adjust='tukey')
+                        fullScheffe <- summary(fullPairwise, adjust='scheffe')
+                        fullBonferroni <- summary(fullPairwise, adjust='bonferroni')
+                        fullHolm <- summary(fullPairwise, adjust='holm')
+
+                        pairwise <- pairs(referenceGrid, by=within)
+                        none <- summary(pairwise, adjust='none')
+                    })
+
+                    fullRows <- lapply(strsplit(as.character(fullNone$contrast), ' - '), function(x) {
+                        lapply(strsplit(x, ','), function(values) fromB64(values))
+                    })
+
+                    for (rowIndex in seq_len(nrow(none))) {
+                        contrast <- strsplit(as.character(none$contrast[rowIndex]), ' - ')[[1]]
+                        if (length(contrast) != 2)
+                            next
+
+                        compare1 <- fromB64(contrast[1])
+                        compare2 <- fromB64(contrast[2])
+                        withinValues <- lapply(within, function(factor) {
+                            fromB64(as.character(none[[factor]][rowIndex]))
+                        })
+                        names(withinValues) <- within
+
+                        fullIndex <- NA
+                        reverse <- FALSE
+                        for (fullRowIndex in seq_along(fullRows)) {
+                            side1 <- unlist(fullRows[[fullRowIndex]][[1]])
+                            side2 <- unlist(fullRows[[fullRowIndex]][[2]])
+
+                            direct <- compare1 %in% side1 && compare2 %in% side2
+                            reverseMatch <- compare2 %in% side1 && compare1 %in% side2
+                            matchedLevels <- all(vapply(within, function(factor) {
+                                value <- withinValues[[factor]]
+                                value %in% side1 && value %in% side2
+                            }, logical(1)))
+
+                            if (matchedLevels && direct) {
+                                fullIndex <- fullRowIndex
+                                reverse <- FALSE
+                                break
+                            }
+                            if (matchedLevels && reverseMatch) {
+                                fullIndex <- fullRowIndex
+                                reverse <- TRUE
+                                break
+                            }
+                        }
+
+                        if (is.na(fullIndex))
+                            next
+
+                        row <- list()
+                        for (factor in within)
+                            row[[factor]] <- withinValues[[factor]]
+
+                        row[['compare1']] <- compare1
+                        row[['compare2']] <- compare2
+                        row[['md']] <- if (reverse) -fullNone[fullIndex,'estimate'] else fullNone[fullIndex,'estimate']
+                        row[['se']] <- fullNone[fullIndex,'SE']
+                        row[['df']] <- fullNone[fullIndex,'df']
+                        row[['t']] <- if (reverse) -fullNone[fullIndex,'t.ratio'] else fullNone[fullIndex,'t.ratio']
+                        row[['pnone']] <- fullNone[fullIndex,'p.value']
+                        row[['ptukey']] <- fullTukey[fullIndex,'p.value']
+                        row[['pscheffe']] <- fullScheffe[fullIndex,'p.value']
+                        row[['pbonferroni']] <- fullBonferroni[fullIndex,'p.value']
+                        row[['pholm']] <- fullHolm[fullIndex,'p.value']
+
+                        table$addRow(rowKey=rowIndex, row)
+                    }
+
+                        table$setStatus('complete')
+                    }
+                }
+            }
+
+            private$.checkpoint()
         },
         .populateContrasts=function(data) {
 

@@ -133,6 +133,21 @@ children:
                 isTarget: true
                 template:
                   type: TermLabel
+      - type: CheckBox
+        name: postHocMatched
+        label: Matched comparisons
+      - type: VariableSupplier
+        name: postHocCompareSupplier
+        persistentItems: false
+        stretchFactor: 1
+        children:
+          - type: TargetLayoutBox
+            label: Compared factors
+            children:
+              - type: VariablesListBox
+                name: postHocCompare
+                isTarget: true
+                enable: (postHocMatched)
       - type: LayoutBox
         margin: large
         stretchFactor: 1
@@ -191,7 +206,6 @@ children:
                             suffix: '%'
                             format: number
                             enable: (postHocES:d && postHocEsCi)
-
   - type: CollapseBox
     label: Estimated Marginal Means
     collapsed: true

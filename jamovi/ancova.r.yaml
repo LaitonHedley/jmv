@@ -171,6 +171,8 @@ items:
         - dep
         - modelTerms
         - postHocEsCiWidth
+        - postHocMatched
+        - postHocCompare
 
       refs: emmeans
 
@@ -182,6 +184,24 @@ items:
             - dep
             - modelTerms
             - postHocEsCiWidth
+            - postHocMatched
+            - postHocCompare
+
+    - name: postHocMatched
+      title: ""
+      type: Array
+      description: an array of matched post-hoc tables
+      clearWith:
+        - dep
+        - modelTerms
+        - postHocMatched
+        - postHocCompare
+        - postHocEsCiWidth
+      refs: emmeans
+      template:
+        title: ""
+        type: Table
+        columns: []
 
     - name: emm
       title: Estimated Marginal Means

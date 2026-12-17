@@ -77,17 +77,9 @@ ancovaClass <- R6::R6Class(
 
             suppressWarnings({
 
-                old <- base::options()
-                on.exit(options(old))
+                data <- private$.setContrasts(data)
 
-                base::options(contrasts = c("contr.sum","contr.poly"))
-
-                for (contrast in self$options$contrasts) {
-                    levels <- base::levels(data[[contrast$var]])
-                    stats::contrasts(data[[contrast$var]]) <- private$.createContrasts(levels, contrast$type)
-                }
-
-                formula <- jmvcore::constructFormula(dep, modelTerms)
+                formula <- jmvcore::composeFormula(dep, modelTerms)
                 formula <- stats::as.formula(formula)
 
                 model <- stats::aov(formula, data)
@@ -233,7 +225,7 @@ ancovaClass <- R6::R6Class(
 
                 table$addColumn(name='pnone', title=.('p'), type='number', format='zto,pvalue', visible="(postHocCorr:none)")
                 table$addColumn(name='ptukey', title=.('p<sub>tukey</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:tukey)")
-                table$addColumn(name='pscheffe', title=.('p<sub>scheffe</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:scheffe)")
+                table$addColumn(name='pscheffe', title=.('p<sub>scheff\u00e9</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:scheffe)")
                 table$addColumn(name='pbonferroni', title=.('p<sub>bonferroni</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:bonf)")
                 table$addColumn(name='pholm', title=.('p<sub>holm</sub>'), type='number', format='zto,pvalue', visible="(postHocCorr:holm)")
 
@@ -410,8 +402,12 @@ ancovaClass <- R6::R6Class(
             errSS <- r[errIndex,'Sum Sq']
             errDF <- r[errIndex,'Df']
             errMS <- errSS / errDF
+            # eta and omega squared divide by the sum of the table's rows; with
+            # type 2 or 3 sums of squares in an unbalanced design that is not
+            # the total SS of the data
             totalSS <- sum(r[['Sum Sq']], na.rm=TRUE)
-            modelSS <- totalSS - errSS
+            dep <- stats::model.response(stats::model.frame(self$model))
+            modelSS <- sum((dep - mean(dep))^2) - errSS
 
             decomposed <- decomposeTerms(rowNames)
 
@@ -507,11 +503,10 @@ ancovaClass <- R6::R6Class(
 
                 formula <- as.formula(paste('~', term))
 
-                suppressWarnings({
+                suppressWarnings(withEmmOptions({
 
                     # table$setStatus('running')
 
-                    emmeans::emm_options(sep = ",", parens = "a^")
                     referenceGrid <- emmeans::emmeans(self$model, formula)
                     pairwise <- pairs(referenceGrid)
                     none <- summary(pairwise, adjust='none')
@@ -531,7 +526,7 @@ ancovaClass <- R6::R6Class(
                         )
                     )
                     effSize <- effSize[match(as.character(none$contrast), as.character(effSize$contrast)), ]
-                }) # suppressWarnings
+                }, sep = ",", parens = "a^")) # suppressWarnings
 
                 resultRows <- lapply(strsplit(as.character(none$contrast), ' - '), function(x) strsplit(x, ','))
                 tableRows <- private$.postHocRows[[term]]
@@ -862,14 +857,12 @@ ancovaClass <- R6::R6Class(
                     else
                         weights <- 'cells'
 
-                    suppressMessages({
-                        emmeans::emm_options(sep = ",", parens = "a^")
-
+                    suppressMessages(withEmmOptions({
                         mm <- try(
                             emmeans::emmeans(model, formula, options=list(level=self$options$ciWidthEmm / 100), weights = weights),
                             silent = TRUE
                         )
-                    })
+                    }, sep = ",", parens = "a^"))
 
                     d <- as.data.frame(summary(mm))
                     emmTables[[ j ]] <- d
@@ -967,6 +960,25 @@ ancovaClass <- R6::R6Class(
         },
 
         #### Helper functions ----
+        .setContrasts=function(data) {
+            # set on the factors rather than through the global contrasts
+            # option: the chosen contrast, or else sum-to-zero coding
+            types <- list()
+            for (contrast in self$options$contrasts)
+                types[[contrast$var]] <- contrast$type
+
+            for (factor in self$options$factors) {
+                contrast <- NULL
+                if ( ! is.null(types[[factor]]))
+                    contrast <- private$.createContrasts(base::levels(data[[factor]]), types[[factor]])
+                if (is.null(contrast))
+                    contrast <- if (is.ordered(data[[factor]])) 'contr.poly' else 'contr.sum'
+
+                stats::contrasts(data[[factor]]) <- contrast
+            }
+
+            return(data)
+        },
         .createContrasts=function(levels, type) {
 
             nLevels <- length(levels)
@@ -1231,17 +1243,9 @@ ancovaClass <- R6::R6Class(
 
                 suppressWarnings({
 
-                    old <- base::options()
-                    on.exit(options(old))
+                    data <- private$.setContrasts(data)
 
-                    base::options(contrasts = c("contr.sum","contr.poly"))
-
-                    for (contrast in self$options$contrasts) {
-                        levels <- base::levels(data[[contrast$var]])
-                        stats::contrasts(data[[contrast$var]]) <- private$.createContrasts(levels, contrast$type)
-                    }
-
-                    formula <- jmvcore::constructFormula(dep, modelTerms)
+                    formula <- jmvcore::composeFormula(dep, modelTerms)
                     formula <- stats::as.formula(formula)
 
                     private$.model <- stats::aov(formula, data)

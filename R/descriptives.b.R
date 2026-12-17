@@ -273,7 +273,7 @@ descriptivesClass <- R6::R6Class(
                 column <- jmvcore::toNumeric(column)
 
                 stats[['mean']] <- matrixStats::weightedMean(column, weights)
-                stats[['median']] <- matrixStats::weightedMedian(column, weights)
+                stats[['median']] <- wtdQuantile(column, weights=weights, probs=.5)
                 stats[['sum']] <- sum(column * weights)
                 stats[['sd']] <- matrixStats::weightedSd(column, weights)
                 stats[['variance']] <- matrixStats::weightedVar(column, weights)
@@ -286,7 +286,7 @@ descriptivesClass <- R6::R6Class(
                 stats[['ciLower']] <- NaN
                 stats[['ciUpper']] <- NaN
 
-                stats[['iqr']] <- diff(as.numeric(Hmisc::wtd.quantile(column, weights=weights, probs=c(.25,.75))))
+                stats[['iqr']] <- diff(wtdQuantile(column, weights=weights, probs=c(.25,.75)))
                 stats[['skew']] <- NaN
                 stats[['seSkew']] <- NaN
                 stats[['kurt']] <- NaN
@@ -298,7 +298,7 @@ descriptivesClass <- R6::R6Class(
                     pcNEqGr <- self$options$pcNEqGr
 
                     pcEq <- (1:pcNEqGr / pcNEqGr)[-pcNEqGr]
-                    quants <- as.numeric(Hmisc::wtd.quantile(column, weights=weights, probs=pcEq))
+                    quants <- wtdQuantile(column, weights=weights, probs=pcEq)
 
                     for (i in 1:(pcNEqGr-1))
                         stats[[paste0('quant', i)]] <- quants[i]
@@ -309,7 +309,7 @@ descriptivesClass <- R6::R6Class(
                     npcValues <- length(pcValues)
 
                     if ( npcValues > 0 ) {
-                        quants <- as.numeric(Hmisc::wtd.quantile(column, weights=weights, probs=pcValues))
+                        quants <- wtdQuantile(column, weights=weights, probs=pcValues)
                         for (i in 1:npcValues)
                             stats[[paste0('perc', i)]] <- quants[i]
                     }
@@ -444,7 +444,7 @@ descriptivesClass <- R6::R6Class(
             if (any(na.omit(weights) < 0)) {
                 jmvcore::reject(
                     .("'{var}' contains negative values. Negative weights are not permitted."),
-                    var=weights
+                    var=attr(self$data, "jmv-weights-name")
                 )
             }
 
@@ -1380,7 +1380,7 @@ descriptivesClass <- R6::R6Class(
                     binWidth <- range / (nUniques - 1)
 
                 plot <- ggplot(data=data, aes_string(x=names$x)) +
-                    labs(x=labels$x, y='density')
+                    labs(x=labels$x, y=.('Density'))
 
                 if (self$options$hist)
                     plot <- plot + geom_histogram(
@@ -1463,7 +1463,7 @@ descriptivesClass <- R6::R6Class(
                             fill=fill,
                             color=color
                         ) +
-                        labs(x=labels$x, y='counts')
+                        labs(x=labels$x, y=.('Counts'))
                 } else {
                     plot <-
                         ggplot(
@@ -1476,7 +1476,7 @@ descriptivesClass <- R6::R6Class(
                             width=0.7,
                             color='#333333'
                         ) +
-                        labs(x=labels$x, y='counts', fill=labels$s1)
+                        labs(x=labels$x, y=.('Counts'), fill=labels$s1)
 
                     if (length(splitBy) == 2) {
                         plot <- plot +
@@ -1816,8 +1816,8 @@ descriptivesClass <- R6::R6Class(
                 pcEq <- (1:pcNEqGr / pcNEqGr)[-pcNEqGr]
 
                 private$colArgs$name <- c(colArgs$name, paste0('quant', 1:(pcNEqGr-1)))
-                private$colArgs$title <- c(colArgs$title, paste0(round(pcEq * 100, 2), .('th percentile')))
-                private$colArgs$titleT <- c(colArgs$titleT, paste0(round(pcEq * 100, 2), 'th'))
+                private$colArgs$title <- c(colArgs$title, jmvcore::format(.('{n}th percentile'), n=round(pcEq * 100, 2)))
+                private$colArgs$titleT <- c(colArgs$titleT, jmvcore::format(.('{n}th'), n=round(pcEq * 100, 2)))
                 private$colArgs$superTitle <- c(colArgs$superTitle, rep(.("Percentiles"), pcNEqGr-1))
                 private$colArgs$type <- c(colArgs$type, rep('number', pcNEqGr - 1))
                 private$colArgs$visible <- c(colArgs$visible, rep("(pcEqGr)", pcNEqGr - 1))
@@ -1832,8 +1832,8 @@ descriptivesClass <- R6::R6Class(
                     colArgs <- private$colArgs
 
                     private$colArgs$name <- c(colArgs$name, paste0('perc', 1:npcValues))
-                    private$colArgs$title <- c(colArgs$title, paste0(round(pcValues * 100, 2), .('th percentile')))
-                    private$colArgs$titleT <- c(colArgs$titleT, paste0(round(pcValues * 100, 2), 'th'))
+                    private$colArgs$title <- c(colArgs$title, jmvcore::format(.('{n}th percentile'), n=round(pcValues * 100, 2)))
+                    private$colArgs$titleT <- c(colArgs$titleT, jmvcore::format(.('{n}th'), n=round(pcValues * 100, 2)))
                     private$colArgs$superTitle <- c(colArgs$superTitle, rep(.("Percentiles"), npcValues))
                     private$colArgs$type <- c(colArgs$type, rep('number', npcValues))
                     private$colArgs$visible <- c(colArgs$visible, rep("(pc)", npcValues))
@@ -1922,6 +1922,10 @@ descriptivesClass <- R6::R6Class(
             # https://stats.idre.ucla.edu/other/mult-pkg/faq/general/faq-whats-with-the-different-formulas-for-kurtosis/
 
             n <- length(x)
+            # undefined with fewer than 4 cases
+            if (n < 4)
+                return(list(kurt=NaN, seKurt=NaN))
+
             s2 <- sum((x - mean(x))^2)
             s4 <- sum((x - mean(x))^4)
             v <- s2 / (n-1)
@@ -1939,6 +1943,10 @@ descriptivesClass <- R6::R6Class(
         },
         .skewness = function(x) {
             n <- length(x)
+            # undefined with fewer than 3 cases
+            if (n < 3)
+                return(list(skew=NaN, seSkew=NaN))
+
             x <- x - mean(x)
 
             e1 <- sqrt(n * (n - 1))/(n - 2)

@@ -236,7 +236,7 @@ linRegClass <- R6::R6Class(
             if (any(weights < 0)) {
                 jmvcore::reject(
                     .("'{var}' contains negative values. Negative weights are not permitted."),
-                    var=legacy_weights
+                    var=if (is.null(legacy_weights)) attr(self$data, "jmv-weights-name") else legacy_weights
                 )
             }
 
@@ -299,7 +299,7 @@ linRegClass <- R6::R6Class(
             return(cooksSummary)
         },
         .computeMahal = function() {
-            mahal <- vector(mode = "list", length(self$nModels))
+            mahal <- vector(mode = "list", self$nModels)
             data <- self$dataProcessed
             for (i in seq_along(self$models)) {
                 terms <- attr(self$models[[i]]$terms, "term.labels")
@@ -353,7 +353,7 @@ linRegClass <- R6::R6Class(
                 if ( ! private$.getIsAliased()[[i]] && length(modelTerms[[i]]) > 1 ) {
                     VIF[[i]] <- car::vif(self$models[[i]])
                 } else {
-                    VIF[[i]] <- c(VIF, list(NULL))
+                    VIF[i] <- list(NULL)
                 }
             }
 
@@ -402,9 +402,7 @@ linRegClass <- R6::R6Class(
                         else
                             weights <- 'cells'
 
-                        suppressMessages({
-                            emmeans::emm_options(sep=",", parens="a^", cov.keep=1)
-
+                        suppressMessages(withEmmOptions({
                             mm <- try(
                                 emmeans::emmeans(
                                     model,
@@ -419,7 +417,7 @@ linRegClass <- R6::R6Class(
                             )
 
                             emmTable[[j]] <- try(as.data.frame(summary(mm)), silent = TRUE)
-                        })
+                        }, sep=",", parens="a^", cov.keep=1))
                     }
                 }
 
@@ -461,7 +459,7 @@ linRegClass <- R6::R6Class(
             for (i in seq_along(self$options$blocks)) {
                 groups$addItem(key=i)
                 group <- groups$get(key=i)
-                group$setTitle(paste("Model",i))
+                group$setTitle(jmvcore::format(.("Model {n}"), n=i))
             }
         },
         .initAnovaTables = function() {
@@ -561,7 +559,7 @@ linRegClass <- R6::R6Class(
 
                 group <- groups[[i]]$dataSummary
 
-                if (length(modelCovs) == 1) {
+                if (length(modelCovs) < 2) {
                     mahalNote <- jmvcore::Notice$new(
                         options = self$options,
                         name = 'warningMessage',
@@ -781,7 +779,7 @@ linRegClass <- R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=length(models[[1]]$fitted.values)
                 )
             )
@@ -857,7 +855,7 @@ linRegClass <- R6::R6Class(
                 table$setRow(rowKey='.RES', values = row)
 
                 if ( private$.getIsAliased()[[i]] )
-                    table$setNote("alias", .(SINGULAR_WARNING))
+                    table$setNote("alias", .("Linear model contains aliased coefficients (singular fit)"))
             }
         },
         .populateCoefTables = function() {
@@ -921,7 +919,7 @@ linRegClass <- R6::R6Class(
                     table$setRow(rowKey=jmvcore::composeTerm(term), values=row)
 
                     if ( private$.getIsAliased()[[i]] )
-                        table$setNote("alias", .(SINGULAR_WARNING))
+                        table$setNote("alias", .("Linear model contains aliased coefficients (singular fit)"))
                 }
             }
         },
@@ -1004,8 +1002,10 @@ linRegClass <- R6::R6Class(
                     VIF <- self$VIF[[i]]
 
                 if (length(dim(VIF)) > 1) {
+                    # with a factor, car::vif() gives GVIF, Df and
+                    # GVIF^(1/(2*Df)); GVIF is the VIF for terms with one df
                     names <- rownames(VIF)
-                    VIF <- VIF[,3]
+                    VIF <- VIF[,1]
                     names(VIF) <- names
                 }
 
@@ -1033,7 +1033,7 @@ linRegClass <- R6::R6Class(
                 }
 
                 if ( private$.getIsAliased()[[i]] )
-                    table$setNote("alias", .(SINGULAR_WARNING))
+                    table$setNote("alias", .("Linear model contains aliased coefficients (singular fit)"))
             }
         },
         .populateEmmTables = function() {
@@ -1529,9 +1529,8 @@ linRegClass <- R6::R6Class(
             attr(data, 'class') <- 'data.frame'
 
             if (naOmit) {
-                data <- tibble::rownames_to_column(data)
-                data <- tidyr::drop_na(data, -tidyselect::all_of(naSkip))
-                data <- tibble::column_to_rownames(data)
+                keep <- setdiff(names(data), naSkip)
+                data <- data[complete.cases(data[keep]), , drop=FALSE]
             }
 
             return(data)

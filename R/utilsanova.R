@@ -9,7 +9,7 @@ setSingularityWarning = function(self) {
     )
 
     setAnalysisNotice(
-        self, message, name="refLevelWarning", type=jmvcore::NoticeType$STRONG_WARNING
+        self, message, name="singularityWarning", type=jmvcore::NoticeType$STRONG_WARNING
     )
 }
 
@@ -93,7 +93,7 @@ contrastLabels = function(levels, type, self) {
             if (i <= length(names)) {
                 labels[[i]] <- names[i]
             } else {
-                labels[[i]] <- paste(.("degree"), i)
+                labels[[i]] <- jmvcore::format(.("degree {n}"), n=i)
             }
         }
     }

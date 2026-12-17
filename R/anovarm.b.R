@@ -272,7 +272,7 @@ anovaRMClass <- R6::R6Class(
 
                 table$addColumn(name='pnone', title='p', type='number', format='zto,pvalue', visible="(postHocCorr:none)")
                 table$addColumn(name='ptukey', title='p<sub>tukey</sub>', type='number', format='zto,pvalue', visible="(postHocCorr:tukey)")
-                table$addColumn(name='pscheffe', title='p<sub>scheffe</sub>', type='number', format='zto,pvalue', visible="(postHocCorr:scheffe)")
+                table$addColumn(name='pscheffe', title='p<sub>scheff\u00e9</sub>', type='number', format='zto,pvalue', visible="(postHocCorr:scheffe)")
                 table$addColumn(name='pbonferroni', title='p<sub>bonferroni</sub>', type='number', format='zto,pvalue', visible="(postHocCorr:bonf)")
                 table$addColumn(name='pholm', title='p<sub>holm</sub>', type='number', format='zto,pvalue', visible="(postHocCorr:holm)")
 
@@ -428,6 +428,9 @@ anovaRMClass <- R6::R6Class(
             modelRows <- jmvcore::decomposeTerms(as.list(model$term))
 
             SSt <- private$.getSSt(model)
+            # the between subjects residual: the error term of the intercept
+            subjects <- which(model$term == "(Intercept)")
+            MSs <- model[subjects, 'ss_error'] / model[subjects, 'df_error']
 
             # Populate RM table
             for (i in seq_along(rmRows)) {
@@ -451,6 +454,8 @@ anovaRMClass <- R6::R6Class(
                     row[['ges[none]']] <- model[index,'ges']
                     row[['eta[none]']] <- row[['ss[none]']] / SSt
                     row[['partEta[none]']] <- row[['ss[none]']] / (row[['ss[none]']] + SSr)
+                    omega <- (row[['ss[none]']] - (row[['df[none]']] * MSr)) / (SSt + MSs)
+                    row[['omega[none]']] <- if ( ! is.na(omega) && omega < 0) 0 else omega
 
                     if (! model$singular[index] ) {
                         row[['ss[GG]']] <- row[['ss[HF]']] <- row[['ss[none]']]
@@ -469,6 +474,7 @@ anovaRMClass <- R6::R6Class(
                         row[['ges[GG]']] <- row[['ges[HF]']] <- row[['ges[none]']]
                         row[['eta[GG]']] <- row[['eta[HF]']] <- row[['eta[none]']]
                         row[['partEta[GG]']] <- row[['partEta[HF]']] <- row[['partEta[none]']]
+                        row[['omega[GG]']] <- row[['omega[HF]']] <- row[['omega[none]']]
                     } else {
                         row[['ss[GG]']] <- row[['ss[HF]']] <- NaN
                         row[['df[GG]']] <- row[['df[HF]']] <- NaN
@@ -478,6 +484,7 @@ anovaRMClass <- R6::R6Class(
                         row[['ges[GG]']] <- row[['ges[HF]']] <- NaN
                         row[['eta[GG]']] <- row[['eta[HF]']] <- NaN
                         row[['partEta[GG]']] <- row[['partEta[HF]']] <- NaN
+                        row[['omega[GG]']] <- row[['omega[HF]']] <- NaN
                     }
 
                     rmTable$setRow(rowNo=i, values=row)
@@ -541,7 +548,8 @@ anovaRMClass <- R6::R6Class(
                     row[['ges']] <- model[index, 'ges']
                     row[['eta']] <- row[['ss']] / SSt
                     row[['partEta']] <- row[['ss']] / (row[['ss']] + SSr)
-                    omega <- (row[['ss']] - (row[['df']] * MSr)) / (SSt + MSr)
+                    # the error term of a between subjects effect is MSs
+                    omega <- (row[['ss']] - (row[['df']] * MSr)) / (SSt + MSs)
                     row[['omega']] <- if ( ! is.na(omega) && omega < 0) 0 else omega
 
                     bsTable$setRow(rowNo=i, values=row)
@@ -585,7 +593,7 @@ anovaRMClass <- R6::R6Class(
         },
         .populateLeveneTable=function () {
 
-            if (length(self$options$rmCells) == 0)
+            if ( ! self$options$leveneTest || length(self$options$rmCells) == 0)
                 return()
 
             leveneTable <- self$results$assump$leveneTable
@@ -673,11 +681,10 @@ anovaRMClass <- R6::R6Class(
 
                 formula <- as.formula(paste('~', termB64))
 
-                suppressWarnings({
+                suppressWarnings(withEmmOptions({
 
                     table$setStatus('running')
 
-                    emmeans::emm_options(sep = ",", parens = "a^")
                     referenceGrid <- emmeans::emmeans(self$model, formula, model="multivariate")
                     none <- summary(pairs(referenceGrid, adjust='none'))
                     tukey <- summary(pairs(referenceGrid, adjust='tukey'))
@@ -685,7 +692,7 @@ anovaRMClass <- R6::R6Class(
                     bonferroni <- summary(pairs(referenceGrid, adjust='bonferroni'))
                     holm <- summary(pairs(referenceGrid, adjust='holm'))
 
-                }) # suppressWarnings
+                }, sep = ",", parens = "a^")) # suppressWarnings
 
                 resultRows <- lapply(strsplit(as.character(tukey$contrast), ' - '), function(x) strsplit(x, ','))
                 tableRows <- private$.postHocRows[[term]]
@@ -835,15 +842,13 @@ anovaRMClass <- R6::R6Class(
                     else
                         weights <- 'cells'
 
-                    suppressMessages({
-                        emmeans::emm_options(sep = ",", parens = "a^")
-
+                    suppressMessages(withEmmOptions({
                         mm <- try(
                             emmeans::emmeans(self$model, formula, options=list(level=self$options$ciWidthEmm / 100),
                                              weights = weights, model = "multivariate"),
                             silent = TRUE
                         )
-                    })
+                    }, sep = ",", parens = "a^"))
 
                     d <- as.data.frame(summary(mm))
                     emmTables[[ j ]] <- d
@@ -1107,7 +1112,7 @@ anovaRMClass <- R6::R6Class(
             data <- cbind(data, '.SUBJECT'=1:nrow(data))
 
             dataLong <- as.list(
-                reshape2:::melt.data.frame(
+                reshape2::melt(
                     data,
                     id.vars=c(bsVars, covVars, '.SUBJECT'),
                     measure.vars=rmVars,
@@ -1383,6 +1388,8 @@ getContrastFunction <- function(type) {
             if (length(ref) == 0 || (ref != 1 && ref != k))
                 stop("In difference.emmc(), 'ref' levels are out of range", call. = FALSE)
             M <- as.data.frame(contr.helmert(k))
+            # each level minus the mean of the levels before it
+            M[] <- lapply(seq_along(M), function(i) M[[i]] / i)
             names(M) <- sprintf("%s - %s", levs[seq(2, k - 0)], vapply(seq(k - 1), function(n) paste(levs[seq(1, n)], collapse = ", "), character(1)))
             attr(M, "desc") <- "Difference contrasts"
             M
@@ -1395,6 +1402,8 @@ getContrastFunction <- function(type) {
                 stop("In helmert.emmc(), 'ref' levels are out of range", call. = FALSE)
             M <- as.data.frame(contr.helmert(k))
             M <- M[seq(k, 1), seq(k - 1, 1), drop = FALSE]
+            # each level minus the mean of the levels after it
+            M[] <- lapply(seq_along(M), function(i) M[[i]] / (k - i))
             names(M) <- sprintf("%s - %s", levs[seq(k - 1)], vapply(seq(k - 1), function(n) paste(levs[-seq(1, n)], collapse = ", "), character(1)))
             attr(M, "desc") <- "Helmert contrasts"
             M
@@ -1402,7 +1411,12 @@ getContrastFunction <- function(type) {
     } else if (type == "repeated") {
         return(function(levs, ref = 1, ...) emmeans::consec.emmc(levs, ref = ref, reverse = TRUE, ...))
     } else if (type == "polynomial") {
-        return(emmeans::poly.emmc)
+        return(function(levs, ...) {
+            # orthonormal, as ANOVA's contr.poly
+            M <- emmeans::poly.emmc(levs, ...)
+            M[] <- lapply(M, function(x) x / sqrt(sum(x^2)))
+            M
+        })
     } else {
         stop(sprintf("Unknown contrast type: %s", type), call. = FALSE)
     }

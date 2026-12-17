@@ -135,11 +135,13 @@ pcaClass <- R6::R6Class(
                 nFactors <- sum(self$eigen > self$options$minEigen)
 
                 if (nFactors <= 0) {
+                    if (private$analysis == 'pca')
+                        message <- .('No components have an eigenvalue greater than {value}')
+                    else
+                        message <- .('No factors have an eigenvalue greater than {value}')
+
                     jmvcore::reject(
-                        jmvcore::format(
-                            .('No components have an eigenvalue greater than {value}'),
-                            value=self$options$minEigen
-                        ),
+                        jmvcore::format(message, value=self$options$minEigen),
                         code=''
                     )
                 }
@@ -438,10 +440,10 @@ pcaClass <- R6::R6Class(
                 measureTypes <- rep("continuous", self$nFactors)
 
                 if (private$analysis == 'pca') {
-                    titles <- paste(.("Score Component"), keys)
-                    descriptions <- paste(.("Score for component"), keys)
+                    titles <- jmvcore::format(.("Score Component {n}"), n=keys)
+                    descriptions <- jmvcore::format(.("Score for component {n}"), n=keys)
                 } else {
-                    titles <- paste(.("Score Factor"), keys)
+                    titles <- jmvcore::format(.("Score Factor {n}"), n=keys)
                     descriptions <- character(length(keys))
                     for (i in keys) {
                         descriptions[i] = jmvcore::format(
@@ -472,8 +474,14 @@ pcaClass <- R6::R6Class(
         .prepareScreePlot = function() {
             image <- self$results$eigen$screePlot
 
+            # the simulated eigenvalues are only used (and plotted) for parallel analysis
+            if (self$options$nFactorMethod == "parallel")
+                simEigen <- private$.getSimEigenCI()
+            else
+                simEigen <- rep(NA, length(self$eigen))
+
             df <- list()
-            df[["eigen"]] <- c(private$.getSimEigenCI(), self$eigen)
+            df[["eigen"]] <- c(simEigen, self$eigen)
             df[["comp"]] <- factor(c(1:length(self$eigen), 1:length(self$eigen)))
             df[["type"]] <- c(rep(.("Simulations"), length(self$eigen)), rep(.("Data"), length(self$eigen)))
 
@@ -532,6 +540,15 @@ pcaClass <- R6::R6Class(
                 nSub <- dim(self$dataProcessed)[1]
                 nVar <- dim(self$dataProcessed)[2]
 
+                # reuse the previous run's simulation, so that changing an
+                # unrelated option doesn't change the number of factors
+                extraction <- if (private$analysis == 'pca') 'pca' else self$options$extraction
+                state <- self$results$eigen$state
+                if ( ! is.null(state) && identical(state$simulated, list(nSub, nVar, extraction))) {
+                    private$.simEigenCI <- state$simEigenCI
+                    return(private$.simEigenCI)
+                }
+
                 # Simulate eigen values
                 simEigenList <- parallel::mclapply(1:nIter, function(XX) {
                     simData <- matrix(rnorm(nSub*nVar), nrow=nSub, ncol=nVar)
@@ -547,6 +564,8 @@ pcaClass <- R6::R6Class(
                 simEigenCI = apply(simEigen, 2, function(x) quantile(x,.95))
 
                 private$.simEigenCI <- simEigenCI
+                # kept on the always-present eigen group, as jmvcore's State element can't be created
+                self$results$eigen$setState(list(simulated=list(nSub, nVar, extraction), simEigenCI=simEigenCI))
             }
 
             return(private$.simEigenCI)

@@ -47,7 +47,7 @@ ttestISClass <- R6::R6Class(
             if (self$options$miss == "listwise") {
                 data <- naOmit(data)
                 if (dim(data)[1] == 0)
-                    jmvcore::reject(.("Grouping variable '{a}' has less than 2 levels after missing values are excluded"),
+                    jmvcore::reject(.("Grouping variable '{a}' has fewer than 2 levels after missing values are excluded"),
                                     code="grouping_var_must_have_2_levels", a=groupVarName)
             }
 
@@ -81,8 +81,7 @@ ttestISClass <- R6::R6Class(
 
                 dSTUD <- (m[1]-m[2])/sqrt(pooledVARSTUD) # Cohen's d for student's t
                 dWELC <- (m[1]-m[2])/sqrt(pooledVARWELC) # Cohen's d for Welch's t
-                dCISTUD <- psych::d.ci(dSTUD, n1=n[1], n2=n[2], alpha=confIntES)
-                dCIWELC <- psych::d.ci(dWELC, n1=n[1], n2=n[2], alpha=confIntES)
+                dCISTUD <- cohensDCI(dSTUD, n1=n[1], n2=n[2], alpha=confIntES)
 
 
                 n[is.na(n)] <- 0
@@ -165,7 +164,7 @@ ttestISClass <- R6::R6Class(
                             "ciu[stud]"=res$conf.int[2],
                             "es[stud]"=dSTUD,
                             "ciles[stud]"=dCISTUD[1],
-                            "ciues[stud]"=dCISTUD[3]))
+                            "ciues[stud]"=dCISTUD[2]))
                     }
 
                     # ## Inform if a student's t-test is appropriate using Levene's test
@@ -282,7 +281,7 @@ ttestISClass <- R6::R6Class(
                             if ( ! is.na(m1) && m2 < m1)
                                 res <- res2
 
-                            biSerial <- 1 - (2 * m1 / (n[1] * n[2]))
+                            biSerial <- 2 * m1 / (n[1] * n[2]) - 1
                         }
                     }
 
@@ -317,7 +316,7 @@ ttestISClass <- R6::R6Class(
                         message <- extractErrorMessage(res)
                         if (message == 'grouping factor must have exactly 2 levels')
                             message <- .('One or both groups do not contain enough observations')
-                        else if (message == 'not enough observations')
+                        else if (startsWith(message, 'not enough'))
                             message <- .('One or both groups do not contain enough observations')
                         else if (message == 'cannot compute confidence interval when all observations are tied')
                             message <- .('All observations are tied')

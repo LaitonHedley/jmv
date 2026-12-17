@@ -49,7 +49,7 @@ ttestOneSClass <- R6::R6Class(
                 stdDev <- tryNaN(sd(column))
                 se <- stdDev/sqrt(n)
                 d <- (m-testValue)/stdDev #Cohen's d
-                dCI <- psych::d.ci(d, n1=n, alpha=confIntES)
+                dCI <- cohensDCI(d, n1=n, alpha=confIntES)
 
                 if (is.na(m))
                     m <- NaN
@@ -81,7 +81,7 @@ ttestOneSClass <- R6::R6Class(
                             "ciu[stud]"=res$conf.int[2] - testValue,
                             "es[stud]"=d,
                             "ciles[stud]"=dCI[1],
-                            "ciues[stud]"=dCI[3]))
+                            "ciues[stud]"=dCI[2]))
 
                     } else {
 
@@ -111,6 +111,10 @@ ttestOneSClass <- R6::R6Class(
                         res <- createError(.('Variable is not numeric'))
                     } else if (length(column) == 0) {
                         res <- createError(.('Variable does not contain enough observations'))
+                    } else if (any(is.infinite(column))) {
+                        res <- createError(.('Variable contains infinite values'))
+                    } else if (all(column == testValue)) {
+                        res <- createError(.('All observations are tied'))
                     } else {
                         # R >= 4.6 keeps zero-differences in the signed-rank statistic
                         # regardless of the 'exact' argument, which shifts the statistic,
@@ -181,16 +185,15 @@ ttestOneSClass <- R6::R6Class(
                 }
 
                 # Normality test table
+                normFootnote <- NULL
                 if (n < 3) {
 
-                    normality$addFootnote(rowNo=i, "w",
-                                          .("Too few observations (N < 3) to compute statistic"))
+                    normFootnote <- .("Too few observations (N < 3) to compute statistic")
                     res <- list(statistic=NaN, p.value='')
 
                 } else if (n > 5000) {
 
-                    normality$addFootnote(rowNo=i, "w",
-                                          .("Too many observations (N > 5000) to compute statistic"))
+                    normFootnote <- .("Too many observations (N > 5000) to compute statistic")
                     res <- list(statistic=NaN, p.value='')
 
                 }
@@ -204,6 +207,8 @@ ttestOneSClass <- R6::R6Class(
                 normality$setRow(rowNo=i, list(
                     w=res$statistic,
                     p=res$p.value))
+                if ( ! is.null(normFootnote))
+                    normality$addFootnote(rowNo=i, "w", normFootnote)
 
                 ## Descriptives table
                 desc$setRow(rowNo=i, list(num=n, mean=m, median=med, sd=stdDev, se=se))
@@ -235,6 +240,9 @@ ttestOneSClass <- R6::R6Class(
                         res <- createError(.('Variable is not numeric'))
                     } else if (any(is.infinite(column))) {
                         res <- createError(.('Variable contains infinite values'))
+                    } else if (n > 1 && all(column == testValue)) {
+                        # ttestBF() fails here without a clear message
+                        res <- createError(.('All observations are tied'))
                     } else {
 
                         if (self$options$get('hypothesis') == 'gt') {
@@ -334,7 +342,7 @@ ttestOneSClass <- R6::R6Class(
                            fill=theme$fill[1], size=3, colour=theme$color[1], position=pd) +
                 labs(x='', y='') +
                 scale_shape_manual(name='', values=c(mean=21, median=22),
-                                   labels=c(mean=paste0('Mean (', ciw, '% CI)'), median='Median')) +
+                                   labels=c(mean=jmvcore::format(.('Mean ({ciWidth}% CI)'), ciWidth=ciw), median=.('Median'))) +
                 ggtheme +
                 theme(plot.title = ggplot2::element_text(margin=ggplot2::margin(b = 5.5 * 1.2)),
                       plot.margin = ggplot2::margin(5.5, 5.5, 5.5, 5.5))

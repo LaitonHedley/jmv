@@ -82,6 +82,41 @@ aggregate <- function (x, by, FUN, ..., simplify = TRUE, drop = TRUE)
     y
 }
 
+#' Confidence interval for Cohen's d
+#'
+#' Inverts the noncentral t distribution of the t statistic belonging to
+#' `d` (as SPSS), for one sample or paired data (`n2` missing) or for two
+#' independent samples with a pooled standard deviation. psych's `d.ci()`
+#' does the same, but finds the limits only to about 1e-4.
+#'
+#' @param d Cohen's d
+#' @param n1,n2 The sample sizes; `n2` `NULL` for one sample or pairs
+#' @param alpha 1 minus the confidence level
+#' @return The lower and upper limits, `NA` when they can't be found
+#' @keywords internal
+cohensDCI = function(d, n1, n2=NULL, alpha=.05) {
+    if (is.null(n2)) {
+        k <- 1 / sqrt(n1)
+        df <- n1 - 1
+    } else {
+        k <- sqrt(1 / n1 + 1 / n2)
+        df <- n1 + n2 - 2
+    }
+    t <- d / k
+    if ( ! is.finite(t) || df < 1)
+        return(c(NA, NA))
+
+    # the noncentrality for which t is at the given quantile
+    ncp <- function(p) tryCatch(
+        stats::uniroot(
+            function(x) suppressWarnings(stats::pt(t, df, x)) - p,
+            interval=c(min(-5, -10 * abs(t)), max(5, 10 * abs(t))),
+            tol=1e-10)$root,
+        error=function(e) NA)
+
+    c(ncp(1 - alpha / 2), ncp(alpha / 2)) * k
+}
+
 tapply = function (X, INDEX, FUN = NULL, ..., simplify = TRUE, drop = TRUE)
 {
     FUN <- if (!is.null(FUN))
@@ -130,6 +165,76 @@ tapply = function (X, INDEX, FUN = NULL, ..., simplify = TRUE, drop = TRUE)
     ansmat
 }
 
+#' Weighted quantiles
+#'
+#' Treats the weights as frequencies: R's default (type 7) quantile of
+#' the data with each value repeated by its weight, interpolated in the
+#' same way for non-integer weights (as Hmisc's `wtd.quantile()`).
+#' Values with zero weight are dropped.
+#'
+#' @param x A numeric vector without missing values
+#' @param weights Non-negative weights, one for each value in `x`
+#' @param probs Probabilities between 0 and 1
+#' @return The quantiles, one for each of `probs`
+#' @keywords internal
+wtdQuantile = function(x, weights, probs) {
+    keep <- weights > 0
+    x <- x[keep]
+    weights <- weights[keep]
+
+    values <- sort(unique(x))
+    cumWeights <- cumsum(as.vector(rowsum(weights, x)))
+    n <- cumWeights[length(cumWeights)]
+
+    # the value at (possibly non-integer) position k in the sorted data
+    at <- function(k) values[pmin(findInterval(k, cumWeights, left.open=TRUE) + 1, length(values))]
+
+    pos <- 1 + (n - 1) * probs
+    low <- pmax(floor(pos), 1)
+    high <- pmin(low + 1, n)
+    frac <- pos %% 1
+    (1 - frac) * at(low) + frac * at(high)
+}
+
+#' ROC curve
+#'
+#' The true and false positive rates when classifying as positive the
+#' cases scoring at or above each cutoff: `Inf` (no positives), then the
+#' distinct scores from high to low (as ROCR's `prediction()`).
+#'
+#' @param scores The predicted scores, e.g. fitted probabilities
+#' @param labels The observed classes, coded 0 and 1
+#' @param weights Frequency weights, one for each case; cases with zero
+#'     weight are dropped
+#' @return A data frame with columns `cutoff`, `tpr` and `fpr`
+#' @keywords internal
+rocCurve = function(scores, labels, weights=rep(1, length(scores))) {
+    keep <- weights > 0
+    scores <- scores[keep]
+    labels <- labels[keep]
+    weights <- weights[keep]
+
+    # rowsum() groups by -scores, i.e. from the highest score down
+    tp <- cumsum(rowsum(weights * (labels == 1), -scores)[, 1])
+    fp <- cumsum(rowsum(weights * (labels == 0), -scores)[, 1])
+
+    data.frame(
+        cutoff=c(Inf, sort(unique(scores), decreasing=TRUE)),
+        tpr=c(0, tp) / tp[length(tp)],
+        fpr=c(0, fp) / fp[length(fp)])
+}
+
+#' Area under the ROC curve
+#'
+#' Sums the trapezoids under the curve, so tied scores count half.
+#'
+#' @param roc A ROC curve from `rocCurve()`
+#' @return The area under the curve
+#' @keywords internal
+rocAUC = function(roc) {
+    sum(diff(roc$fpr) * (roc$tpr[-1] + roc$tpr[-nrow(roc)]) / 2)
+}
+
 listItems <- function(self, items, quote = '\'') {
 
     items <- vapply(items, function(x) paste0(quote, x, quote), '', USE.NAMES=FALSE)
@@ -158,14 +263,46 @@ listItems <- function(self, items, quote = '\'') {
 #' @param self The analysis object
 #' @param message The message to set
 #' @param name The name of the notice
-#' @param type The type of the notice
+#' @param type The type of the notice, a `jmvcore::NoticeType`
 #' @keywords internal
 setAnalysisNotice = function(self, message, name, type) {
     notice <- jmvcore::Notice$new(
         options = self$options,
-        name = 'warningMessage',
-        type = jmvcore::NoticeType$STRONG_WARNING
+        name = name,
+        type = type
     )
     notice$setContent(message)
     self$results$insert(1, notice)
+}
+
+#' Set treatment contrasts on the factors of a data frame
+#'
+#' The contrasts travel with the data (and the model frame), so the
+#' results don't depend on the global `contrasts` option.
+#'
+#' @param data The data frame
+#' @return The data frame with treatment contrasts on its factors
+#' @keywords internal
+setTreatmentContrasts = function(data) {
+    for (name in names(data)) {
+        if (is.factor(data[[name]]) && nlevels(data[[name]]) > 1)
+            stats::contrasts(data[[name]]) <- 'contr.treatment'
+    }
+    return(data)
+}
+
+#' Evaluate an expression with emmeans options set
+#'
+#' The previous emmeans options are restored afterwards, so the analysis
+#' doesn't change them for the rest of the R session.
+#'
+#' @param expr The expression to evaluate
+#' @param ... The emmeans options, passed to `emmeans::emm_options()`
+#' @return The value of `expr`
+#' @keywords internal
+withEmmOptions = function(expr, ...) {
+    old <- options('emmeans')
+    on.exit(options(old))
+    emmeans::emm_options(...)
+    expr
 }

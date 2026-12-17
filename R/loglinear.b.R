@@ -60,9 +60,6 @@ logLinearClass <- R6::R6Class(
 
             formulas <- private$.formulas()
 
-            globalContr <- options('contrasts')$contrasts
-            options('contrasts' = c('contr.treatment', 'contr.poly'))
-            on.exit(options(contrasts=globalContr), add=TRUE)
 
             suppressWarnings({
                 suppressMessages({
@@ -130,7 +127,7 @@ logLinearClass <- R6::R6Class(
             for (i in seq_along(private$terms)) {
                 groups$addItem(key=i)
                 group <- groups$get(key=i)
-                group$setTitle(paste("Model",i))
+                group$setTitle(jmvcore::format(.("Model {n}"), n=i))
             }
         },
         .initLrtTables = function() {
@@ -261,8 +258,8 @@ logLinearClass <- R6::R6Class(
 
                         table$addColumn(name='counts', title=.('Counts'), type='number')
                         table$addColumn(name='se', title=.('SE'), type='number')
-                        table$addColumn(name='lower', title=.('Lower'), type='number', superTitle=ciWidthTitle, visibl="(ciEmm)")
-                        table$addColumn(name='upper', title=.('Upper'), type='number', superTitle=ciWidthTitle, visibl="(ciEmm)")
+                        table$addColumn(name='lower', title=.('Lower'), type='number', superTitle=ciWidthTitle, visible="(ciEmm)")
+                        table$addColumn(name='upper', title=.('Upper'), type='number', superTitle=ciWidthTitle, visible="(ciEmm)")
 
                         nRows <- prod(nLevels)
 
@@ -480,14 +477,12 @@ logLinearClass <- R6::R6Class(
                         else
                             weights <- 'cells'
 
-                        suppressMessages({
-                            emmeans::emm_options(sep = ",", parens = "a^")
-
+                        suppressMessages(withEmmOptions({
                             mm <- try(
                                 emmeans::emmeans(model, formula, type='response', options=list(level=self$options$ciWidthEmm / 100), weights = weights, data=data),
                                 silent = TRUE
                             )
-                        })
+                        }, sep = ",", parens = "a^"))
 
                         d <- as.data.frame(summary(mm))
                         emmTable[[ j ]] <- d
@@ -629,7 +624,7 @@ logLinearClass <- R6::R6Class(
                 nLevels = length(levels(data[[jmvcore::toB64(factor)]]))
                 if (nLevels <= 1) {
                     jmvcore::reject(
-                        .("Factor '{factor}' has less than two levels. Factors must have at least two levels"),
+                        .("Factor '{factor}' has fewer than two levels. Factors must have at least two levels"),
                         code=exceptions$dataError,
                         factor=factor
                     )
@@ -675,6 +670,7 @@ logLinearClass <- R6::R6Class(
             attr(data, 'row.names') <- seq_len(length(data[[1]]))
             attr(data, 'class') <- 'data.frame'
             data <- jmvcore::naOmit(data)
+            data <- setTreatmentContrasts(data)
 
             return(data)
         },
@@ -714,9 +710,14 @@ logLinearClass <- R6::R6Class(
             nullDev <- model$null.deviance
             n <- length(model$fitted.values)
 
-            r2mf <- 1 - dev/nullDev
+            # for counts the deviance isn't -2LL, so use the log likelihoods;
+            # the null model's follows from the likelihood ratio
+            ll <- as.numeric(stats::logLik(model))
+            ll0 <- ll - (nullDev - dev) / 2
+
+            r2mf <- 1 - ll / ll0
             r2cs <- 1 - exp(-(nullDev - dev) / n)
-            r2n <- r2cs / (1 - exp(-nullDev / n))
+            r2n <- r2cs / (1 - exp(2 * ll0 / n))
 
             return(list(r2mf=r2mf, r2cs=r2cs, r2n=r2n))
         },

@@ -395,18 +395,13 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             }
             return(class)
         },
-        .rocPrediction = function(i) {
-            # ROCR has no weights argument, so repeat each row by its integer weight
-            w <- self$models[[i]]$prior.weights
-            ROCR::prediction(rep(self$fitted[[i]], w), rep(self$models[[i]]$y, w))
+        .rocCurve = function(i) {
+            rocCurve(self$fitted[[i]], self$models[[i]]$y, self$models[[i]]$prior.weights)
         },
         .computeAUC = function() {
             AUC <- list()
             for (i in seq_along(self$models)) {
-                pred <- private$.rocPrediction(i)
-                perf <- ROCR::performance(pred, measure = "auc")
-
-                AUC[[i]] <- unlist(perf@y.values)
+                AUC[[i]] <- rocAUC(private$.rocCurve(i))
             }
             return(AUC)
         },
@@ -445,9 +440,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                         else
                             weights <- 'cells'
 
-                        suppressMessages({
-                            emmeans::emm_options(sep=",", parens="a^", cov.keep=1)
-
+                        suppressMessages(withEmmOptions({
                             mm <- try(
                                 emmeans::emmeans(
                                     model,
@@ -463,7 +456,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                             )
 
                             emmTable[[j]] <- try(as.data.frame(summary(mm)), silent = TRUE)
-                        })
+                        }, sep=",", parens="a^", cov.keep=1))
                     }
                 }
 
@@ -506,7 +499,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             for (i in seq_along(private$.getModelTerms())) {
                 groups$addItem(key=i)
                 group <- groups$get(key=i)
-                group$setTitle(paste(.("Model"),i))
+                group$setTitle(jmvcore::format(.("Model {n}"), n=i))
             }
         },
         .initLrtTables = function() {
@@ -656,8 +649,8 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
 
                         table$addColumn(name='prob', title=.('Probability'), type='number')
                         table$addColumn(name='se', title=.('SE'), type='number')
-                        table$addColumn(name='lower', title=.('Lower'), type='number', superTitle=ciWidthTitle, visibl="(ciEmm)")
-                        table$addColumn(name='upper', title=.('Upper'), type='number', superTitle=ciWidthTitle, visibl="(ciEmm)")
+                        table$addColumn(name='lower', title=.('Lower'), type='number', superTitle=ciWidthTitle, visible="(ciEmm)")
+                        table$addColumn(name='upper', title=.('Upper'), type='number', superTitle=ciWidthTitle, visible="(ciEmm)")
 
                         nRows <- prod(nLevels)
 
@@ -694,7 +687,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             for (i in seq_along(self$options$blocks)) {
 
                 table <- groups$get(key=i)$pred$class
-                table$setTitle(jmvcore::format(.("Classification Table \u2013 {dep}"), dep))
+                table$setTitle(jmvcore::format(.("Classification Table \u2013 {dep}"), dep=dep))
 
                 name <- c('name[0]', 'neg[0]', 'pos[0]', 'perc[0]', 'name[1]', 'neg[1]', 'pos[1]', 'perc[1]')
                 title <- rep(c(.('Observed'), levels[1], levels[2], .('% Correct')), 2)
@@ -828,7 +821,7 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=sum(self$models[[1]]$prior.weights)
                 )
             )
@@ -1056,8 +1049,10 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                     VIF <- self$VIF[[i]]
 
                 if (length(dim(VIF)) > 1) {
+                    # with a factor, car::vif() gives GVIF, Df and
+                    # GVIF^(1/(2*Df)); GVIF is the VIF for terms with one df
                     names <- rownames(VIF)
-                    VIF <- VIF[,3]
+                    VIF <- VIF[,1]
                     names(VIF) <- names
                 }
 
@@ -1212,11 +1207,8 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             if (is.null(image$state))
                 return(FALSE)
 
-            prob <- predict(self$models[[image$state]], type=c("response"))
-            pred <- private$.rocPrediction(image$state)
-            perf <- ROCR::performance(pred, measure = "tpr", x.measure = "fpr")
-
-            df <- data.frame(x=unlist(perf@x.values), y=unlist(perf@y.values))
+            roc <- private$.rocCurve(image$state)
+            df <- data.frame(x=roc$fpr, y=roc$tpr)
 
             p <- ggplot(data=df, aes(x=x, y=y)) +
                 geom_abline(slope=1, intercept=0, colour=theme$color[1]) +
@@ -1239,13 +1231,11 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
                 return(FALSE)
 
             cutOff <- self$options$cutOff
-            pred <- private$.rocPrediction(image$state)
+            roc <- private$.rocCurve(image$state)
 
-            perf <- ROCR::performance(pred, "sens", "spec")
-
-            cutoff <- perf@alpha.values[[1]]
-            sens <- perf@y.values[[1]]
-            spec <- perf@x.values[[1]]
+            cutoff <- roc$cutoff
+            sens <- roc$tpr
+            spec <- 1 - roc$fpr
 
             cutoff[cutoff == Inf] <- 1
             cutoff[cutoff == -Inf] <- -1
@@ -1422,9 +1412,8 @@ logRegBinClass <- if (requireNamespace('jmvcore')) R6::R6Class(
             attr(data, 'class') <- 'data.frame'
 
             if (naOmit) {
-                data <- tibble::rownames_to_column(data)
-                data <- tidyr::drop_na(data, -tidyselect::all_of(naSkip))
-                data <- tibble::column_to_rownames(data)
+                keep <- setdiff(names(data), naSkip)
+                data <- data[complete.cases(data[keep]), , drop=FALSE]
             }
 
             return(data)

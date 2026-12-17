@@ -274,7 +274,7 @@ corrMatrixResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                         `name`=".stat[tau]", 
                         `title`="", 
                         `type`="text", 
-                        `content`="Kendall's Tau B", 
+                        `content`="Kendall's tau-b", 
                         `visible`="(kendall && (sig || pearson || spearman || n))"),
                     list(
                         `name`=".name[taup]", 
@@ -317,7 +317,8 @@ corrMatrixResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                     "plotStats",
                     "pearson",
                     "spearman",
-                    "kendall")))}))
+                    "kendall",
+                    "hypothesis")))}))
 
 corrMatrixBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
     "corrMatrixBase",

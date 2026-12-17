@@ -180,9 +180,6 @@ logRegMultiClass <- R6::R6Class(
             if (is.numeric(modelNo))
                 formulas <- formulas[modelNo]
 
-            globalContr <- options('contrasts')$contrasts
-            options('contrasts' = c('contr.treatment', 'contr.poly'))
-            on.exit(options(contrasts=globalContr), add=TRUE)
 
             models <- list()
             for (i in seq_along(formulas)) {
@@ -325,7 +322,7 @@ logRegMultiClass <- R6::R6Class(
             for (i in seq_along(self$options$blocks)) {
                 groups$addItem(key=i)
                 group <- groups$get(key=i)
-                group$setTitle(paste("Model",i))
+                group$setTitle(jmvcore::format(.("Model {n}"), n=i))
             }
         },
         .initLrtTables = function() {
@@ -517,11 +514,11 @@ logRegMultiClass <- R6::R6Class(
                         table$addColumn(name='se', title=.('SE'), type='number')
                         table$addColumn(
                             name='lower', title=.('Lower'), type='number', superTitle=ciWidthTitle,
-                            visibl="(ciEmm)"
+                            visible="(ciEmm)"
                         )
                         table$addColumn(
                             name='upper', title=.('Upper'), type='number', superTitle=ciWidthTitle,
-                            visibl="(ciEmm)"
+                            visible="(ciEmm)"
                         )
 
                         nRows <- prod(nLevels)
@@ -556,7 +553,7 @@ logRegMultiClass <- R6::R6Class(
             table$setNote(
                 "n",
                 jmvcore::format(
-                    "Models estimated using sample size of N={n}",
+                    .("Models estimated using sample size of N={n}"),
                     n=nrow(model.frame(self$models[[1]]))
                 )
             )
@@ -799,9 +796,7 @@ logRegMultiClass <- R6::R6Class(
                         else
                             weights <- 'cells'
 
-                        suppressMessages({
-                            emmeans::emm_options(sep = ",", parens = "a^")
-
+                        suppressMessages(withEmmOptions({
                             mm <- try(
                                 emmeans::emmeans(
                                     model, formula, cov.reduce=FUN, weights=weights, data=data
@@ -817,7 +812,7 @@ logRegMultiClass <- R6::R6Class(
                                 ),
                                 silent = TRUE
                             )
-                        })
+                        }, sep = ",", parens = "a^"))
 
                         # if (class(mm) == 'try-error')
                         #     jmvcore::reject('No variable named rank in the reference grid')
@@ -1074,6 +1069,7 @@ logRegMultiClass <- R6::R6Class(
             attr(data, 'row.names') <- seq_len(length(data[[1]]))
             attr(data, 'class') <- 'data.frame'
             data <- jmvcore::naOmit(data)
+            data <- setTreatmentContrasts(data)
 
             return(data)
         },

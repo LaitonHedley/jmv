@@ -423,6 +423,24 @@ testthat::test_that("ANOVA rejects factors containing levels with no observation
     )
 })
 
+testthat::test_that("matched post hoc comparisons create a separate table", {
+    result <- jmv::ANOVA(
+        formula = len ~ supp + dose + supp:dose,
+        data = ToothGrowth,
+        postHoc = ~ supp:dose,
+        postHocMatched = TRUE,
+        postHocCompare = "supp"
+    )
+
+    testthat::expect_equal(nrow(result$postHoc[[1]]$asDF), 15L)
+
+    comparisons <- result$postHocMatched[[1]]$asDF
+    testthat::expect_equal(nrow(comparisons), 3L)
+    testthat::expect_equal(comparisons$compare1, rep("OJ", 3))
+    testthat::expect_equal(comparisons$compare2, rep("VC", 3))
+    testthat::expect_equal(comparisons$md, c(5.25, 5.93, -0.08), tolerance=1e-2)
+})
+
 testthat::test_that("post hoc tests work with an empty interaction cell", {
     # GIVEN a 2 x 2 design where cell a2:b2 has no observations
     # and each other cell has a mean of 2, 5 or 8 with a residual SD of 1

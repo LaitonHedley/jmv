@@ -240,6 +240,28 @@ options:
             a formula containing the terms to perform post-hoc tests on (see
             the examples)
 
+    - name: postHocMatched
+      title: Matched comparisons
+      type: Bool
+      default: false
+
+    - name: postHocCompare
+      title: Compared Factors
+      type: Variables
+      default:
+      suggested:
+        - nominal
+        - ordinal
+      permitted:
+        - factor
+      description:
+          ui: >
+            add separate post-hoc tables that compare one factor while holding the
+            other factors in the interaction constant.
+          R: >
+            a list of lists specifying `term`, `compare`, and `within` factors for
+            separate matched-comparison post-hoc tables.
+
     - name: postHocCorr
       title: Correction
       type: NMXList

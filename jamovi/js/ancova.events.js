@@ -37,6 +37,7 @@ const events = {
         updatePostHocSupplier(ui, this);
     },
 
+
     onChange_emMeansSupplier: function(ui) {
         let values = this.itemsToValues(ui.emMeansSupplier.value());
         this.checkValue(ui.emMeans, 2, values, FormatDef.variable);

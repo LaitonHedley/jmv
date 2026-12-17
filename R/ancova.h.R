@@ -18,6 +18,8 @@ ancovaOptions <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
             qq = FALSE,
             contrasts = NULL,
             postHoc = NULL,
+            postHocMatched = FALSE,
+            postHocCompare = NULL,
             postHocCorr = list(
                 "tukey"),
             postHocES = list(),
@@ -128,6 +130,19 @@ ancovaOptions <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 "postHoc",
                 postHoc,
                 default=NULL)
+            private$..postHocMatched <- jmvcore::OptionBool$new(
+                "postHocMatched",
+                postHocMatched,
+                default=FALSE)
+            private$..postHocCompare <- jmvcore::OptionVariables$new(
+                "postHocCompare",
+                postHocCompare,
+                default=NULL,
+                suggested=list(
+                    "nominal",
+                    "ordinal"),
+                permitted=list(
+                    "factor"))
             private$..postHocCorr <- jmvcore::OptionNMXList$new(
                 "postHocCorr",
                 postHocCorr,
@@ -208,6 +223,8 @@ ancovaOptions <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
             self$.addOption(private$..qq)
             self$.addOption(private$..contrasts)
             self$.addOption(private$..postHoc)
+            self$.addOption(private$..postHocMatched)
+            self$.addOption(private$..postHocCompare)
             self$.addOption(private$..postHocCorr)
             self$.addOption(private$..postHocES)
             self$.addOption(private$..postHocEsCi)
@@ -234,6 +251,8 @@ ancovaOptions <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
         qq = function() private$..qq$value,
         contrasts = function() private$..contrasts$value,
         postHoc = function() private$..postHoc$value,
+        postHocMatched = function() private$..postHocMatched$value,
+        postHocCompare = function() private$..postHocCompare$value,
         postHocCorr = function() private$..postHocCorr$value,
         postHocES = function() private$..postHocES$value,
         postHocEsCi = function() private$..postHocEsCi$value,
@@ -259,6 +278,8 @@ ancovaOptions <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
         ..qq = NA,
         ..contrasts = NA,
         ..postHoc = NA,
+        ..postHocMatched = NA,
+        ..postHocCompare = NA,
         ..postHocCorr = NA,
         ..postHocES = NA,
         ..postHocEsCi = NA,
@@ -282,6 +303,7 @@ ancovaResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
         assump = function() private$.items[["assump"]],
         contrasts = function() private$.items[["contrasts"]],
         postHoc = function() private$.items[["postHoc"]],
+        postHocMatched = function() private$.items[["postHocMatched"]],
         emm = function() private$.items[["emm"]],
         residsOV = function() private$.items[["residsOV"]]),
     private = list(
@@ -459,7 +481,9 @@ ancovaResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                 clearWith=list(
                     "dep",
                     "modelTerms",
-                    "postHocEsCiWidth"),
+                    "postHocEsCiWidth",
+                    "postHocMatched",
+                    "postHocCompare"),
                 refs="emmeans",
                 template=jmvcore::Table$new(
                     options=options,
@@ -468,7 +492,24 @@ ancovaResults <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
                     clearWith=list(
                         "dep",
                         "modelTerms",
-                        "postHocEsCiWidth"))))
+                        "postHocEsCiWidth",
+                        "postHocMatched",
+                        "postHocCompare"))))
+            self$add(jmvcore::Array$new(
+                options=options,
+                name="postHocMatched",
+                title="",
+                clearWith=list(
+                    "dep",
+                    "modelTerms",
+                    "postHocMatched",
+                    "postHocCompare",
+                    "postHocEsCiWidth"),
+                refs="emmeans",
+                template=jmvcore::Table$new(
+                    options=options,
+                    title="",
+                    columns=list())))
             self$add(jmvcore::Array$new(
                 options=options,
                 name="emm",
@@ -610,6 +651,10 @@ ancovaBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #'   \code{'polynomial'}
 #' @param postHoc a formula containing the terms to perform post-hoc tests on
 #'   (see the examples)
+#' @param postHocMatched .
+#' @param postHocCompare a list of lists specifying \code{term},
+#'   \code{compare}, and \code{within} factors for separate matched-comparison
+#'   post-hoc tables.
 #' @param postHocCorr one or more of \code{'none'}, \code{'tukey'},
 #'   \code{'scheffe'}, \code{'bonf'}, or \code{'holm'}; provide no, Tukey,
 #'   Scheffe, Bonferroni, and Holm Post Hoc corrections respectively
@@ -644,6 +689,7 @@ ancovaBase <- if (requireNamespace("jmvcore", quietly=TRUE)) R6::R6Class(
 #'   \code{results$assump$qq} \tab \tab \tab \tab \tab a q-q plot \cr
 #'   \code{results$contrasts} \tab \tab \tab \tab \tab an array of contrasts tables \cr
 #'   \code{results$postHoc} \tab \tab \tab \tab \tab an array of post-hoc tables \cr
+#'   \code{results$postHocMatched} \tab \tab \tab \tab \tab an array of matched post-hoc tables \cr
 #'   \code{results$emm} \tab \tab \tab \tab \tab an array of the estimated marginal means plots + tables \cr
 #'   \code{results$residsOV} \tab \tab \tab \tab \tab an output \cr
 #' }
@@ -669,6 +715,8 @@ ancova <- function(
     qq = FALSE,
     contrasts = NULL,
     postHoc = NULL,
+    postHocMatched = FALSE,
+    postHocCompare = NULL,
     postHocCorr = list(
                 "tukey"),
     postHocES = list(),
@@ -720,14 +768,17 @@ ancova <- function(
     if ( ! missing(dep)) dep <- jmvcore::resolveQuo(jmvcore::enquo(dep))
     if ( ! missing(factors)) factors <- jmvcore::resolveQuo(jmvcore::enquo(factors))
     if ( ! missing(covs)) covs <- jmvcore::resolveQuo(jmvcore::enquo(covs))
+    if ( ! missing(postHocCompare)) postHocCompare <- jmvcore::resolveQuo(jmvcore::enquo(postHocCompare))
     if (missing(data))
         data <- jmvcore::marshalData(
             parent.frame(),
             `if`( ! missing(dep), dep, NULL),
             `if`( ! missing(factors), factors, NULL),
-            `if`( ! missing(covs), covs, NULL))
+            `if`( ! missing(covs), covs, NULL),
+            `if`( ! missing(postHocCompare), postHocCompare, NULL))
 
     for (v in factors) if (v %in% names(data)) data[[v]] <- as.factor(data[[v]])
+    for (v in postHocCompare) if (v %in% names(data)) data[[v]] <- as.factor(data[[v]])
     if (inherits(modelTerms, "formula")) modelTerms <- jmvcore::decomposeFormula(modelTerms)
     if (inherits(postHoc, "formula")) postHoc <- jmvcore::decomposeFormula(postHoc)
     if (inherits(emMeans, "formula")) emMeans <- jmvcore::decomposeFormula(emMeans)
@@ -745,6 +796,8 @@ ancova <- function(
         qq = qq,
         contrasts = contrasts,
         postHoc = postHoc,
+        postHocMatched = postHocMatched,
+        postHocCompare = postHocCompare,
         postHocCorr = postHocCorr,
         postHocES = postHocES,
         postHocEsCi = postHocEsCi,
